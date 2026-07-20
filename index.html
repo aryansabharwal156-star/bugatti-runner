@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Bugatti Runner</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #0a0a0a;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Segoe UI', sans-serif;
+            touch-action: none;
+        }
+        canvas { display: block; }
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 0;
+            width: 100%;
+            text-align: center;
+            z-index: 10;
+        }
+        #score {
+            font-size: 2rem;
+            color: #d4a853;
+            font-weight: bold;
+            text-shadow: 0 0 10px rgba(212,168,83,0.5);
+        }
+        #gameOver {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            color: #fff;
+            z-index: 20;
+            display: none;
+        }
+        #gameOver h1 {
+            font-size: 3rem;
+            color: #d4a853;
+            margin-bottom: 10px;
+        }
+        #gameOver p { font-size: 1.2rem; color: #aaa; margin-bottom: 20px; }
+        #restartBtn {
+            padding: 12px 40px;
+            font-size: 1rem;
+            background: linear-gradient(135deg, #d4a853, #b8892e);
+            color: #fff;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: bold;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+        }
+        #startScreen {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            color: #fff;
+            z-index: 20;
+        }
+        #startScreen h1 {
+            font-size: 3.5rem;
+            color: #d4a853;
+            margin-bottom: 5px;
+        }
+        #startScreen p { font-size: 1rem; color: #aaa; margin-bottom: 20px; }
+        #startBtn {
+            padding: 14px 50px;
+            font-size: 1.1rem;
+            background: linear-gradient(135deg, #d4a853, #b8892e);
+            color: #fff;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: bold;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+        }
+        .controls-hint {
+            font-size: 0.8rem;
+            color: #666;
+            margin-top: 15px;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="game"></canvas>
+
+    <div id="ui">
+        <div id="score">0</div>
+    </div>
+
+    <div id="startScreen">
+        <h1>BUGATTI RUNNER</h1>
+        <p>Dodge the traffic and collect coins!</p>
+        <button id="startBtn">START</button>
+        <p class="controls-hint">← → or Swipe to change lanes</p>
+    </div>
+
+    <div id="gameOver">
+        <h1>GAME OVER</h1>
+        <p>Score: <span id="finalScore">0</span></p>
+        <button id="restartBtn">PLAY AGAIN</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('game');
+        const ctx = canvas.getContext('2d');
+
+        let W, H;
+        function resize() {
+            W = canvas.width = window.innerWidth;
+            H = canvas.height = window.innerHeight;
+        }
+        resize();
+        window.addEventListener('resize', resize);
+
+        const LANE_COUNT = 3;
+        const LANE_WIDTH = 100;
+        const ROAD_LEFT = () => W / 2 - (LANE_COUNT * LANE_WIDTH) / 2;
+
+        const COLORS = ['#1a1a2e', '#d4a853', '#4a90d9', '#e74c3c', '#2ecc71', '#f39c12', '#9b59b6'];
+
+        let player, obstacles, coins, score, speed, gameRunning, gameStarted;
+        let roadOffset = 0;
+        let frame = 0;
+
+        function init() {
+            player = {
+                lane: 1,
+                x: 0, y: 0,
+                targetX: 0,
+                width: 50, height: 90,
+                color: '#d4a853'
+            };
+            obstacles = [];
+            coins = [];
+            score = 0;
+            speed = 5;
+            frame = 0;
+            document.getElementById('score').textContent = '0';
+        }
+
+        function startGame() {
+            document.getElementById('startScreen').style.display = 'none';
+            document.getElementById('gameOver').style.display = 'none';
+            gameRunning = true;
+            gameStarted = true;
+            init();
+            loop();
+        }
+
+        function endGame() {
+            gameRunning = false;
+            document.getElementById('gameOver').style.display = 'block';
+            document.getElementById('finalScore').textContent = score;
+        }
+
+        function changeLane(dir) {
+            if (!gameRunning) return;
+            player.lane = Math.max(0, Math.min(LANE_COUNT - 1, player.lane + dir));
+        }
+
+        function jump() {
+            // simple squash effect
+        }
+
+        document.addEventListener('keydown', e => {
+            if (e.key === 'ArrowLeft' || e.key === 'a') changeLane(-1);
+            if (e.key === 'ArrowRight' || e.key === 'd') changeLane(1);
+        });
+
+        let touchStartX = 0;
+        document.addEventListener('touchstart', e => { touchStartX = e.touches[0].clientX; });
+        document.addEventListener('touchend', e => {
+            const diff = e.changedTouches[0].clientX - touchStartX;
+            if (Math.abs(diff) > 30) changeLane(diff > 0 ? 1 : -1);
+        });
+
+        document.getElementById('startBtn').addEventListener('click', startGame);
+        document.getElementById('restartBtn').addEventListener('click', startGame);
+
+        function spawnObstacle() {
+            const lane = Math.floor(Math.random() * LANE_COUNT);
+            const type = Math.random() < 0.3 ? 'truck' : Math.random() < 0.5 ? 'barrier' : 'car';
+            const colors = ['#e74c3c', '#3498db', '#2ecc71', '#f39c12', '#9b59b6', '#1abc9c'];
+            obstacles.push({
+                lane: lane,
+                x: 0, y: -150,
+                width: type === 'truck' ? 80 : 50,
+                height: type === 'truck' ? 120 : 70,
+                color: colors[Math.floor(Math.random() * colors.length)],
+                type: type
+            });
+        }
+
+        function spawnCoin() {
+            const lane = Math.floor(Math.random() * LANE_COUNT);
+            coins.push({
+                lane: lane,
+                x: 0, y: -50,
+                radius: 15,
+                collected: false,
+                rotation: 0
+            });
+        }
+
+        function update() {
+            frame++;
+            speed = 5 + Math.floor(score / 10) * 0.5;
+            if (frame % Math.max(30, 60 - Math.floor(score / 5)) === 0) spawnObstacle();
+            if (frame % 50 === 0) spawnCoin();
+
+            const targetX = ROAD_LEFT() + player.lane * LANE_WIDTH + LANE_WIDTH / 2 - player.width / 2;
+            player.x += (targetX - player.x) * 0.2;
+            player.y = H - 160;
+
+            obstacles.forEach(o => {
+                o.lane = o.lane;
+                o.x = ROAD_LEFT() + o.lane * LANE_WIDTH + LANE_WIDTH / 2 - o.width / 2;
+                o.y += speed;
+            });
+
+            coins.forEach(c => {
+                c.x = ROAD_LEFT() + c.lane * LANE_WIDTH + LANE_WIDTH / 2;
+                c.y += speed;
+                c.rotation += 0.05;
+            });
+
+            coins = coins.filter(c => !c.collected && c.y < H + 50);
+            obstacles = obstacles.filter(o => o.y < H + 200);
+
+            // Collision with obstacles
+            for (let o of obstacles) {
+                if (player.x + 10 < o.x + o.width &&
+                    player.x + player.width - 10 > o.x &&
+                    player.y + 10 < o.y + o.height &&
+                    player.y + player.height - 10 > o.y) {
+                    endGame();
+                    return;
+                }
+            }
+
+            // Collect coins
+            for (let c of coins) {
+                if (!c.collected) {
+                    const px = player.x + player.width / 2;
+                    const py = player.y + player.height / 2;
+                    const dist = Math.hypot(px - c.x, py - c.y);
+                    if (dist < 40) {
+                        c.collected = true;
+                        score += 5;
+                        document.getElementById('score').textContent = score;
+                    }
+                }
+            }
+
+            // Score over time
+            if (frame % 10 === 0) {
+                score++;
+                document.getElementById('score').textContent = score;
+            }
+
+            roadOffset = (roadOffset + speed) % 40;
+        }
+
+        function drawRoad() {
+            // Asphalt
+            ctx.fillStyle = '#1a1a1a';
+            ctx.fillRect(ROAD_LEFT(), 0, LANE_COUNT * LANE_WIDTH, H);
+
+            // Road markings
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([20, 20]);
+            for (let i = 1; i < LANE_COUNT; i++) {
+                const x = ROAD_LEFT() + i * LANE_WIDTH;
+                ctx.beginPath();
+                ctx.moveTo(x, -roadOffset);
+                ctx.lineTo(x, H);
+                ctx.stroke();
+            }
+            ctx.setLineDash([]);
+
+            // Road edges
+            ctx.fillStyle = '#d4a853';
+            ctx.fillRect(ROAD_LEFT() - 4, 0, 4, H);
+            ctx.fillRect(ROAD_LEFT() + LANE_COUNT * LANE_WIDTH, 0, 4, H);
+
+            // Side decoration
+            ctx.fillStyle = '#111';
+            ctx.fillRect(0, 0, ROAD_LEFT() - 5, H);
+            ctx.fillRect(ROAD_LEFT() + LANE_COUNT * LANE_WIDTH + 5, 0, W, H);
+        }
+
+        function drawPlayer() {
+            const x = player.x;
+            const y = player.y;
+
+            // Car body
+            ctx.fillStyle = player.color;
+            ctx.beginPath();
+            ctx.roundRect(x, y + 15, player.width, player.height - 15, 8);
+            ctx.fill();
+
+            // Car roof
+            ctx.fillStyle = '#c49a3e';
+            ctx.beginPath();
+            ctx.roundRect(x + 8, y, player.width - 16, 35, 6);
+            ctx.fill();
+
+            // Windshield
+            ctx.fillStyle = 'rgba(100,200,255,0.6)';
+            ctx.beginPath();
+            ctx.roundRect(x + 12, y + 5, player.width - 24, 15, 4);
+            ctx.fill();
+
+            // Wheels
+            ctx.fillStyle = '#111';
+            ctx.beginPath();
+            ctx.roundRect(x - 3, y + 20, 10, 18, 3);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.roundRect(x + player.width - 7, y + 20, 10, 18, 3);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.roundRect(x - 3, y + 60, 10, 18, 3);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.roundRect(x + player.width - 7, y + 60, 10, 18, 3);
+            ctx.fill();
+
+            // Headlights
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.roundRect(x + 5, y + 18, 8, 4, 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.roundRect(x + player.width - 13, y + 18, 8, 4, 2);
+            ctx.fill();
+
+            // Taillights
+            ctx.fillStyle = '#e74c3c';
+            ctx.beginPath();
+            ctx.roundRect(x + 5, y + player.height - 5, 8, 4, 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.roundRect(x + player.width - 13, y + player.height - 5, 8, 4, 2);
+            ctx.fill();
+
+            // Bugatti logo hint
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 10px serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('EB', x + player.width / 2, y + 58);
+        }
+
+        function drawObstacle(o) {
+            ctx.fillStyle = o.color;
+            ctx.beginPath();
+            ctx.roundRect(o.x, o.y, o.width, o.height, 6);
+            ctx.fill();
+
+            if (o.type === 'truck') {
+                ctx.fillStyle = 'rgba(0,0,0,0.3)';
+                ctx.beginPath();
+                ctx.roundRect(o.x + 8, o.y + 8, o.width - 16, 25, 4);
+                ctx.fill();
+                ctx.fillStyle = 'rgba(100,200,255,0.5)';
+                ctx.beginPath();
+                ctx.roundRect(o.x + 12, o.y + 12, o.width - 24, 15, 3);
+                ctx.fill();
+            } else {
+                ctx.fillStyle = 'rgba(100,200,255,0.5)';
+                ctx.beginPath();
+                ctx.roundRect(o.x + 8, o.y + 5, o.width - 16, 15, 3);
+                ctx.fill();
+                ctx.fillStyle = 'rgba(0,0,0,0.2)';
+                ctx.beginPath();
+                ctx.roundRect(o.x + 8, o.y + o.height - 25, o.width - 16, 15, 3);
+                ctx.fill();
+            }
+
+            // Wheels
+            ctx.fillStyle = '#111';
+            ctx.beginPath();
+            ctx.roundRect(o.x - 3, o.y + 8, 8, 14, 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.roundRect(o.x + o.width - 5, o.y + 8, 8, 14, 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.roundRect(o.x - 3, o.y + o.height - 22, 8, 14, 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.roundRect(o.x + o.width - 5, o.y + o.height - 22, 8, 14, 2);
+            ctx.fill();
+        }
+
+        function drawCoin(c) {
+            ctx.save();
+            ctx.translate(c.x, c.y);
+            const scaleX = Math.abs(Math.cos(c.rotation));
+            ctx.scale(scaleX || 0.1, 1);
+
+            // Outer ring
+            ctx.beginPath();
+            ctx.arc(0, 0, c.radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#d4a853';
+            ctx.fill();
+            ctx.strokeStyle = '#f5d68a';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // Inner
+            ctx.beginPath();
+            ctx.arc(0, 0, c.radius - 5, 0, Math.PI * 2);
+            ctx.fillStyle = '#f5d68a';
+            ctx.fill();
+
+            // B logo
+            ctx.fillStyle = '#d4a853';
+            ctx.font = 'bold 12px serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('B', 0, 0);
+
+            ctx.restore();
+        }
+
+        function draw() {
+            // Sky gradient
+            const grad = ctx.createLinearGradient(0, 0, 0, H);
+            grad.addColorStop(0, '#0a0a1a');
+            grad.addColorStop(1, '#1a1a2e');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, W, H);
+
+            drawRoad();
+
+            // Draw coins
+            coins.forEach(c => drawCoin(c));
+
+            // Draw obstacles
+            obstacles.forEach(o => drawObstacle(o));
+
+            // Draw player
+            drawPlayer();
+
+            // Speed lines effect
+            ctx.strokeStyle = 'rgba(212,168,83,0.1)';
+            ctx.lineWidth = 1;
+            for (let i = 0; i < 5; i++) {
+                const x = Math.random() * W;
+                const y = Math.random() * H;
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+                ctx.lineTo(x + (Math.random() - 0.5) * 2, y + 20 + Math.random() * 30);
+                ctx.stroke();
+            }
+        }
+
+        function loop() {
+            if (!gameRunning) return;
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        // Draw initial screen
+        function drawStart() {
+            const grad = ctx.createLinearGradient(0, 0, 0, H);
+            grad.addColorStop(0, '#0a0a1a');
+            grad.addColorStop(1, '#1a1a2e');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, W, H);
+            drawRoad();
+        }
+        drawStart();
+    </script>
+</body>
+</html>
